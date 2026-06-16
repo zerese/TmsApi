@@ -1,5 +1,7 @@
 using System.Diagnostics;
 
+namespace TmsApi;
+
 public class RequestLoggingMiddleware
 {
     private readonly RequestDelegate _next;
@@ -13,18 +15,46 @@ public class RequestLoggingMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        string correlationId = Guid.NewGuid().ToString("N")[..8];
-        context.Response.Headers["X-Correlation-Id"] = correlationId;
+        // Get or generate Correlation ID
+        var correlationId = context.Request.Headers["X-Correlation-ID"].FirstOrDefault()
+            ?? Guid.NewGuid().ToString();
+        
+        // Set Correlation ID in response headers
+        context.Response.Headers["X-Correlation-ID"] = correlationId;
+        
+        // Start stopwatch
         var stopwatch = Stopwatch.StartNew();
         
-        _logger.LogInformation("Request {Method} {Path} started with CorrelationId: {CorrelationId}", 
-            context.Request.Method, context.Request.Path, correlationId);
-        
-        await _next(context);
-        
-        stopwatch.Stop();
-        _logger.LogInformation("Request {Method} {Path} finished with StatusCode: {StatusCode}, Elapsed: {Elapsed}ms, CorrelationId: {CorrelationId}", 
-            context.Request.Method, context.Request.Path, context.Response.StatusCode, 
-            stopwatch.ElapsedMilliseconds, correlationId);
+        // Create scope with Correlation ID for structured logging
+        using (var scope = _logger.BeginScope(new Dictionary<string, object>
+        {
+            ["CorrelationId"] = correlationId
+        }))
+        {
+            // Log entry
+            _logger.LogInformation(
+                "Request started: {Method} {Path}",
+                context.Request.Method,
+                context.Request.Path
+            );
+            
+            try
+            {
+                await _next(context);
+            }
+            finally
+            {
+                stopwatch.Stop();
+                
+                // Log exit
+                _logger.LogInformation(
+                    "Request finished: {Method} {Path} responded {StatusCode} in {ElapsedMs}ms",
+                    context.Request.Method,
+                    context.Request.Path,
+                    context.Response.StatusCode,
+                    stopwatch.ElapsedMilliseconds
+                );
+            }
+        }
     }
 }

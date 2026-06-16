@@ -1,59 +1,55 @@
-using System.ComponentModel.DataAnnotations;
+using TmsApi;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Add required services
+// ========== 1. ADD SERVICES ==========
+
+// Add controllers
+builder.Services.AddControllers();
+
+// Add authentication and authorization
 builder.Services.AddAuthentication();
 builder.Services.AddAuthorization();
 
-// Register services for DI
-builder.Services.AddSingleton<EnrollmentWorker>();
-builder.Services.AddScoped<IEnrollmentService, EnrollmentService>();
-
-// Add host validation to catch captive dependencies early
-builder.Host.UseDefaultServiceProvider(options =>
-{
-    options.ValidateScopes = true;
-    options.ValidateOnBuild = true;
-});
-
-// Options Pattern with Validation
-builder.Services.AddOptions<PaymentOptions>()
-    .BindConfiguration("Payments")
+// ========== 2. OPTIONS PATTERN ==========
+// Bind DatabaseOptions from appsettings.json
+builder.Services.AddOptions<DatabaseOptions>()
+    .BindConfiguration(DatabaseOptions.SectionName)
     .ValidateDataAnnotations()
-    .ValidateOnStart();
+    .ValidateOnStart();  // Fail at startup if config is invalid
+
+// ========== 3. REGISTER SERVICES ==========
+builder.Services.AddScoped<EnrollmentService>();
+
+// ========== 4. CONFIGURE LOGGING ==========
+builder.Logging.ClearProviders();
+builder.Logging.AddConsole();
+builder.Logging.AddDebug();
 
 var app = builder.Build();
 
-// ===== FIXED MIDDLEWARE PIPELINE =====
+// ========== 5. MIDDLEWARE ORDER ==========
+// 1. Request Logging Middleware (with Correlation ID)
 app.UseMiddleware<RequestLoggingMiddleware>();
+
+// 2. Exception Handler
+app.UseExceptionHandler();
+
+// 3. Routing
 app.UseRouting();
+
+// 4. Authentication & Authorization
 app.UseAuthentication();
 app.UseAuthorization();
 
-// ===== Endpoints =====
-app.MapGet("/api/assessments/results", () => Results.Ok(new 
-{ 
-    courseCode = "CS-101", 
-    studentId = "S-001", 
-    letterGrade = "A" 
-}))
-.RequireAuthorization();
-
-app.MapGet("/api/enrollments/worker-smoke", (EnrollmentWorker worker) =>
+// 5. Map endpoints
+app.MapGet("/api/assessments/results", () => Results.Ok(new
 {
-    worker.ProcessBatch();
-    return Results.Ok(new { message = "processed", timestamp = DateTime.UtcNow });
-});
+    courseCode = "CS-101",
+    studentId = "S-001",
+    letterGrade = "A"
+})).RequireAuthorization();
+
+app.MapControllers();
 
 app.Run();
-
-// Options Class
-public class PaymentOptions
-{
-    [Required(ErrorMessage = "GatewayUrl is required")]
-    public required string GatewayUrl { get; init; }
-    
-    [Range(100, 100000, ErrorMessage = "MaxDepositBirr must be between 100 and 100000")]
-    public decimal MaxDepositBirr { get; init; } = 10000;
-}

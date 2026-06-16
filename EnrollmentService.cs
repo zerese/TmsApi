@@ -1,73 +1,49 @@
-public interface IEnrollmentService
-{
-    Task<EnrollmentRecord> EnrollAsync(string studentId, string courseCode);
-    Task<EnrollmentRecord?> GetByIdAsync(string id);
-    Task<IReadOnlyList<EnrollmentRecord>> GetAllAsync();
-    Task<bool> DeleteAsync(string id);
-}
+using Microsoft.Extensions.Options;
+
+namespace TmsApi;
 
 public class EnrollmentService : IEnrollmentService
 {
-    private readonly Dictionary<string, EnrollmentRecord> _store = new();
+    private readonly DatabaseOptions _dbOptions;
     private readonly ILogger<EnrollmentService> _logger;
 
-    public EnrollmentService(ILogger<EnrollmentService> logger)
+    public EnrollmentService(IOptions<DatabaseOptions> dbOptions, ILogger<EnrollmentService> logger)
     {
+        _dbOptions = dbOptions.Value;
         _logger = logger;
     }
 
-    public Task<EnrollmentRecord> EnrollAsync(string studentId, string courseCode)
+    public async Task<bool> ProcessEnrollmentAsync(string studentId, string courseCode)
     {
-        var existing = _store.Values
-            .FirstOrDefault(e => e.StudentId == studentId && e.CourseCode == courseCode);
+        _logger.LogInformation(
+            "Processing enrollment for {StudentId} in {CourseCode}",
+            studentId,
+            courseCode
+        );
         
-        if (existing is not null)
+        _logger.LogDebug("Database timeout configured to {Timeout} seconds", _dbOptions.Timeout);
+        
+        if (string.IsNullOrEmpty(studentId))
         {
-            _logger.LogWarning(
-                "Duplicate enrollment attempt {StudentId} already in {CourseCode} (record {EnrollmentId})",
-                studentId, courseCode, existing.Id);
-            return Task.FromResult(existing);
+            _logger.LogWarning("StudentId is null or empty");
+            throw new ArgumentException("StudentId is required", nameof(studentId));
         }
-
-        var id = Guid.NewGuid().ToString("N")[..8];
-        var record = new EnrollmentRecord(id, studentId, courseCode, DateTime.UtcNow);
-        _store[id] = record;
-
-        _logger.LogInformation("Enrolled {StudentId} in {CourseCode} record {EnrollmentId}", 
-            studentId, courseCode, id);
-
-        return Task.FromResult(record);
-    }
-
-    public Task<EnrollmentRecord?> GetByIdAsync(string id)
-    {
-        _store.TryGetValue(id, out var record);
-        if (record is null)
+        
+        if (string.IsNullOrEmpty(courseCode))
         {
-            _logger.LogWarning("Enrollment {EnrollmentId} not found", id);
+            _logger.LogWarning("CourseCode is null or empty");
+            throw new ArgumentException("CourseCode is required", nameof(courseCode));
         }
-        return Task.FromResult(record);
-    }
-
-    public Task<IReadOnlyList<EnrollmentRecord>> GetAllAsync()
-    {
-        IReadOnlyList<EnrollmentRecord> all = _store.Values.ToList();
-        return Task.FromResult(all);
-    }
-
-    public Task<bool> DeleteAsync(string id)
-    {
-        var removed = _store.Remove(id);
-        if (removed)
-            _logger.LogInformation("Deleted enrollment {EnrollmentId}", id);
-        else
-            _logger.LogWarning("Delete failed enrollment {EnrollmentId} not found", id);
-        return Task.FromResult(removed);
+        
+        // Simulate enrollment logic
+        await Task.Delay(100);
+        
+        _logger.LogInformation(
+            "Enrollment successful for {StudentId} in {CourseCode}",
+            studentId,
+            courseCode
+        );
+        
+        return true;
     }
 }
-
-public record EnrollmentRecord(
-    string Id,
-    string StudentId,
-    string CourseCode,
-    DateTime EnrolledAt);
