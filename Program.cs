@@ -1,48 +1,50 @@
-using TmsApi;
+using Microsoft.EntityFrameworkCore;
+using TmsApi.Data;
+using TmsApi.Entities;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// ========== 1. ADD SERVICES ==========
-
-// Add controllers
-builder.Services.AddControllers();
-
-// Add authentication and authorization
 builder.Services.AddAuthentication();
 builder.Services.AddAuthorization();
+builder.Services.AddControllers();
+builder.Services.AddProblemDetails();
 
-// ========== 2. OPTIONS PATTERN ==========
-// Bind DatabaseOptions from appsettings.json
-builder.Services.AddOptions<DatabaseOptions>()
-    .BindConfiguration(DatabaseOptions.SectionName)
-    .ValidateDataAnnotations()
-    .ValidateOnStart();  // Fail at startup if config is invalid
-
-// ========== 3. REGISTER SERVICES ==========
-builder.Services.AddScoped<EnrollmentService>();
-
-// ========== 4. CONFIGURE LOGGING ==========
-builder.Logging.ClearProviders();
-builder.Logging.AddConsole();
-builder.Logging.AddDebug();
+builder.Services.AddDbContext<TmsDbContext>(options =>
+    options.UseNpgsql(builder.Configuration.GetConnectionString("TmsDatabase"))
+        .LogTo(Console.WriteLine, LogLevel.Information)
+        .EnableSensitiveDataLogging());
 
 var app = builder.Build();
 
-// ========== 5. MIDDLEWARE ORDER ==========
-// 1. Request Logging Middleware (with Correlation ID)
-app.UseMiddleware<RequestLoggingMiddleware>();
+// Inline middleware for logging and correlation ID
+app.Use(async (context, next) =>
+{
+    var correlationId = Guid.NewGuid().ToString("N")[..8];
+    context.Response.Headers["X-Correlation-Id"] = correlationId;
+    var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+    
+    Console.WriteLine($"Request started: {context.Request.Method} {context.Request.Path} | CorrelationId: {correlationId}");
+    
+    await next();
+    
+    stopwatch.Stop();
+    Console.WriteLine($"Request finished: {context.Request.Method} {context.Request.Path} responded {context.Response.StatusCode} in {stopwatch.ElapsedMilliseconds}ms | CorrelationId: {correlationId}");
+});
 
-// 2. Exception Handler
-app.UseExceptionHandler();
+app.UseExceptionHandler(exceptionHandlerApp =>
+{
+    exceptionHandlerApp.Run(async context =>
+    {
+        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        context.Response.ContentType = "text/plain";
+        await context.Response.WriteAsync("An error occurred processing your request.");
+    });
+});
 
-// 3. Routing
 app.UseRouting();
-
-// 4. Authentication & Authorization
 app.UseAuthentication();
 app.UseAuthorization();
 
-// 5. Map endpoints
 app.MapGet("/api/assessments/results", () => Results.Ok(new
 {
     courseCode = "CS-101",
@@ -51,5 +53,44 @@ app.MapGet("/api/assessments/results", () => Results.Ok(new
 })).RequireAuthorization();
 
 app.MapControllers();
+
+using (var scope = app.Services.CreateScope())
+{
+    var context = scope.ServiceProvider.GetRequiredService<TmsDbContext>();
+    context.Database.Migrate();
+
+    if (!context.Students.Any())
+    {
+        var students = new List<Student>
+        {
+            new() { RegistrationNumber = "TMS-2026-0001", Name = "Alice Smith", GPA = 3.8m, IsActive = true },
+            new() { RegistrationNumber = "TMS-2026-0002", Name = "Bob Jones", GPA = 2.9m, IsActive = true },
+            new() { RegistrationNumber = "TMS-2026-0003", Name = "Charlie Brown", GPA = 3.4m, IsActive = false },
+            new() { RegistrationNumber = "TMS-2026-0004", Name = "Diana Prince", GPA = 3.9m, IsActive = true },
+            new() { RegistrationNumber = "TMS-2026-0005", Name = "Evan Wright", GPA = 2.5m, IsActive = true }
+        };
+        context.Students.AddRange(students);
+        context.SaveChanges();
+
+        var courses = new List<Course>
+        {
+            new() { Code = "CS-101", Title = "Introduction to Computer Science", Capacity = 30 },
+            new() { Code = "CS-201", Title = "Data Structures and Algorithms", Capacity = 25 },
+            new() { Code = "MAT-101", Title = "Calculus I", Capacity = 40 }
+        };
+        context.Courses.AddRange(courses);
+        context.SaveChanges();
+
+        var enrollments = new List<Enrollment>
+        {
+            new() { StudentId = students[0].Id, CourseId = courses[0].Id, Grade = 4.0m },
+            new() { StudentId = students[0].Id, CourseId = courses[1].Id, Grade = 3.6m },
+            new() { StudentId = students[1].Id, CourseId = courses[0].Id, Grade = 2.8m },
+            new() { StudentId = students[3].Id, CourseId = courses[1].Id, Grade = 3.9m }
+        };
+        context.Enrollments.AddRange(enrollments);
+        context.SaveChanges();
+    }
+}
 
 app.Run();
