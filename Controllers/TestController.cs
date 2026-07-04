@@ -15,115 +15,96 @@ public class TestController : ControllerBase
         _context = context;
     }
 
-    // ===== DEFERRED EXECUTION EXPERIMENT =====
-    [HttpGet("deferred")]
-    public IActionResult TestDeferred()
+    // ================================================================
+    // EXERCISE 3: PAGINATION
+    // ================================================================
+
+    /// <summary>
+    /// Get a paged list of students with stable sorting by Name
+    /// </summary>
+    /// <param name="page">Page number (starts at 1)</param>
+    /// <param name="pageSize">Number of items per page (default 20)</param>
+    [HttpGet("students/paged")]
+    public async Task<IActionResult> GetPagedStudents(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20)
     {
-        Console.WriteLine("\n>> STEP 1: Building the query object (no database contact)...");
-        var query = _context.Students.Where(s => s.GPA >= 3.0m);
+        // Step 1: Always OrderBy first for stable sorting
+        var query = _context.Students
+            .OrderBy(s => s.Name);  // Stable sort
 
-        Console.WriteLine("\n>> STEP 2: Appending a sorting clause...");
-        var orderedQuery = query.OrderBy(s => s.Name);
+        // Step 2: Get total count before pagination
+        var totalCount = await query.CountAsync();
 
-        Console.WriteLine(">> STEP 3: Materializing query into a C# List...");
-        var results = orderedQuery.ToList();
+        // Step 3: Apply pagination (Skip + Take)
+        var students = await query
+            .Skip((page - 1) * pageSize)  // Skip previous pages
+            .Take(pageSize)                // Take only this page's rows
+            .ToListAsync();
 
-        Console.WriteLine(">> STEP 4: Materialization finished. List populated.\n");
-        return Ok(results);
-    }
-
-    // ===== SQL TRANSLATION FAILURE EXPERIMENT =====
-    private static bool IsHonorRoll(decimal gpa)
-    {
-        return gpa >= 3.5m;
-    }
-
-    [HttpGet("translation-fail")]
-    public IActionResult TestTranslationFail()
-    {
-        Console.WriteLine("\n>> STEP 1: Running non-translatable query...");
-        try
+        // Step 4: Return paged response
+        return Ok(new
         {
-            var students = _context.Students
-                .Where(s => IsHonorRoll(s.GPA))
-                .ToList();
-            return Ok(students);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($">>> EXCEPTION CAUGHT: {ex.Message}\n");
-            return BadRequest(new { Message = ex.Message });
-        }
+            Page = page,
+            PageSize = pageSize,
+            TotalCount = totalCount,
+            TotalPages = (int)Math.Ceiling(totalCount / (double)pageSize),
+            Data = students
+        });
     }
 
-    // ===== QUERY 1: Active Students with GPA >= 3.0 =====
-    [HttpGet("active-honor-students/count")]
-    public async Task<int> GetActiveHonorStudentsCount()
-    {
-        var count = await _context.Students
-            .Where(s => s.IsActive && s.GPA >= 3.0m)
-            .CountAsync();
+    // ================================================================
+    // EXERCISE 3: TOP 5 COURSES BY ENROLLMENT
+    // ================================================================
 
-        return count;
-    }
-
-    // ===== QUERY 2: Courses with Most Enrollments =====
-    [HttpGet("course-enrollment-counts")]
-    public async Task<List<object>> GetCourseEnrollmentCounts()
+    /// <summary>
+    /// Get the top 5 courses with the most enrollments
+    /// </summary>
+    [HttpGet("courses/top-enrolled")]
+    public async Task<IActionResult> GetTopEnrolledCourses()
     {
-        var list = await _context.Courses
+        // SQL generated:
+        // SELECT c."Title", (
+        //     SELECT COUNT(*) FROM "Enrollments" AS e
+        //     WHERE e."CourseId" = c."Id"
+        // ) AS "EnrollmentCount"
+        // FROM "Courses" AS c
+        // ORDER BY "EnrollmentCount" DESC
+        // LIMIT 5
+
+        var topCourses = await _context.Courses
             .Select(c => new
             {
                 c.Title,
-                EnrollmentCount = c.Enrollments.Count
+                EnrollmentCount = c.Enrollments.Count  // Subquery in SQL
             })
             .OrderByDescending(x => x.EnrollmentCount)
+            .Take(5)
             .ToListAsync();
 
-        return list.Cast<object>().ToList();
+        return Ok(topCourses);
     }
 
-    // ===== QUERY 3: Average GPA per Course =====
-    [HttpGet("average-gpa-per-course")]
-    public async Task<List<object>> GetAverageGpaPerCourse()
-    {
-        var list = await _context.Enrollments
-            .GroupBy(e => e.Course.Title)
-            .Select(g => new
-            {
-                Course = g.Key,
-                AverageGPA = g.Average(e => e.Student.GPA)
-            })
-            .ToListAsync();
+    // ================================================================
+    // EXTRA: Summary Queries
+    // ================================================================
 
-        return list.Cast<object>().ToList();
+    [HttpGet("students/active-count")]
+    public async Task<IActionResult> GetActiveStudentsCount()
+    {
+        var count = await _context.Students
+            .Where(s => s.IsActive)
+            .CountAsync();
+
+        return Ok(new { ActiveStudents = count });
     }
 
-    // ===== QUERY 4A: Students with Zero Enrollments (Subquery) =====
-    [HttpGet("students-no-enrollments/subquery")]
-    public async Task<List<string>> GetStudentsNoEnrollmentsSubquery()
+    [HttpGet("students/average-gpa")]
+    public async Task<IActionResult> GetAverageGpa()
     {
-        var list = await _context.Students
-            .Where(s => !s.Enrollments.Any())
-            .Select(s => s.Name)
-            .ToListAsync();
+        var avgGpa = await _context.Students
+            .AverageAsync(s => s.GPA);
 
-        return list;
-    }
-
-    // ===== QUERY 4B: Students with Zero Enrollments (Left Join) =====
-    [HttpGet("students-no-enrollments/leftjoin")]
-    public async Task<List<string>> GetStudentsNoEnrollmentsLeftJoin()
-    {
-        var list = await _context.Students
-            .LeftJoin(_context.Enrollments,
-                s => s.Id,
-                e => e.StudentId,
-                (s, e) => new { s, e })
-            .Where(x => x.e == null)
-            .Select(x => x.s.Name)
-            .ToListAsync();
-
-        return list;
+        return Ok(new { AverageGPA = avgGpa });
     }
 }

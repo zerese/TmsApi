@@ -7,5 +7,6 @@ public class Course
     public required string Title { get; set; }
     public int Capacity { get; set; }
 
+    // Navigation property: Course has many Enrollments
     public ICollection<Enrollment> Enrollments { get; set; } = new List<Enrollment>();
 }

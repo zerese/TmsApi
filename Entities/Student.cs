@@ -8,5 +8,6 @@ public class Student
     public decimal GPA { get; set; }
     public bool IsActive { get; set; } = true;
 
+    // Navigation property: Student has many Enrollments
     public ICollection<Enrollment> Enrollments { get; set; } = new List<Enrollment>();
 }
