@@ -8,40 +8,52 @@ public class StudentConfiguration : IEntityTypeConfiguration<Student>
 {
     public void Configure(EntityTypeBuilder<Student> builder)
     {
-        // ===== PRIMARY KEY =====
+        // Primary key
         builder.HasKey(s => s.Id);
 
-        // ===== PROPERTIES =====
+        // Properties
         builder.Property(s => s.RegistrationNumber)
-            .IsRequired()           // NOT NULL
-            .HasMaxLength(50);      // VARCHAR(50)
+            .IsRequired()
+            .HasMaxLength(50);
 
         builder.Property(s => s.Name)
-            .IsRequired()           // NOT NULL
-            .HasMaxLength(100);     // VARCHAR(100)
+            .IsRequired()
+            .HasMaxLength(100);
 
         builder.Property(s => s.GPA)
-            .HasPrecision(3, 2);    // DECIMAL(3,2) e.g., 3.80
+            .HasPrecision(3, 2);
 
         builder.Property(s => s.IsActive)
             .IsRequired()
-            .HasDefaultValue(true); // DEFAULT TRUE
+            .HasDefaultValue(true);
 
-        // ===== INDEXES =====
-        // Unique constraint on RegistrationNumber (natural key)
+        // NEW: Soft delete property (Exercise 9)
+        builder.Property(s => s.IsDeleted)
+            .IsRequired()
+            .HasDefaultValue(false);
+
+        // NEW: Concurrency token (Exercise 8)
+        // PostgreSQL uses xmin system column for row versioning
+        builder.Property(s => s.Version)
+            .IsRowVersion();
+
+        // NEW: Shadow property for audit (Exercise 8)
+        builder.Property<DateTime>("LastUpdated")
+            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+        // Indexes
         builder.HasIndex(s => s.RegistrationNumber)
             .IsUnique();
 
-        // Index for faster searches by name
         builder.HasIndex(s => s.Name);
 
-        // ===== RELATIONSHIPS =====
-        // Student has many Enrollments
+        // NEW: Query filter for soft delete (Exercise 9)
+        builder.HasQueryFilter(s => !s.IsDeleted);
+
+        // Relationships
         builder.HasMany(s => s.Enrollments)
             .WithOne(e => e.Student)
             .HasForeignKey(e => e.StudentId)
-            .OnDelete(DeleteBehavior.Restrict);  // Prevent cascade delete
-        // Why Restrict? If a student is deleted, their enrollment history
-        // should be preserved for audit purposes.
+            .OnDelete(DeleteBehavior.Restrict);
     }
 }
