@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Scalar.AspNetCore;
 using TmsApi.Data;
 using TmsApi.Entities;
 
@@ -8,25 +9,30 @@ builder.Services.AddAuthentication();
 builder.Services.AddAuthorization();
 builder.Services.AddControllers();
 builder.Services.AddProblemDetails();
+builder.Services.AddOpenApi();
+
+// Connection string with fallback
+var connectionString = builder.Configuration.GetConnectionString("TmsDatabase") 
+    ?? "Host=localhost;Port=5432;Database=TmsDb;Username=postgres;Password=admin123";
 
 builder.Services.AddDbContext<TmsDbContext>(options =>
-    options.UseNpgsql(builder.Configuration.GetConnectionString("TmsDatabase"))
+    options.UseNpgsql(connectionString)
         .LogTo(Console.WriteLine, LogLevel.Information)
         .EnableSensitiveDataLogging());
 
 var app = builder.Build();
 
-// Inline middleware for logging and correlation ID
+// Middleware
 app.Use(async (context, next) =>
 {
     var correlationId = Guid.NewGuid().ToString("N")[..8];
     context.Response.Headers["X-Correlation-Id"] = correlationId;
     var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-    
+
     Console.WriteLine($"Request started: {context.Request.Method} {context.Request.Path} | CorrelationId: {correlationId}");
-    
+
     await next();
-    
+
     stopwatch.Stop();
     Console.WriteLine($"Request finished: {context.Request.Method} {context.Request.Path} responded {context.Response.StatusCode} in {stopwatch.ElapsedMilliseconds}ms | CorrelationId: {correlationId}");
 });
@@ -45,6 +51,13 @@ app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
 
+// ===== SCALAR / OPENAPI =====
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+    app.MapScalarApiReference();
+}
+
 app.MapGet("/api/assessments/results", () => Results.Ok(new
 {
     courseCode = "CS-101",
@@ -54,10 +67,11 @@ app.MapGet("/api/assessments/results", () => Results.Ok(new
 
 app.MapControllers();
 
+// ===== SEED DATA =====
 using (var scope = app.Services.CreateScope())
 {
     var context = scope.ServiceProvider.GetRequiredService<TmsDbContext>();
-    context.Database.Migrate();
+    await context.Database.EnsureCreatedAsync();
 
     if (!context.Students.Any())
     {
@@ -70,7 +84,7 @@ using (var scope = app.Services.CreateScope())
             new() { RegistrationNumber = "TMS-2026-0005", Name = "Evan Wright", GPA = 2.5m, IsActive = true }
         };
         context.Students.AddRange(students);
-        context.SaveChanges();
+        await context.SaveChangesAsync();
 
         var courses = new List<Course>
         {
@@ -79,7 +93,7 @@ using (var scope = app.Services.CreateScope())
             new() { Code = "MAT-101", Title = "Calculus I", Capacity = 40 }
         };
         context.Courses.AddRange(courses);
-        context.SaveChanges();
+        await context.SaveChangesAsync();
 
         var enrollments = new List<Enrollment>
         {
@@ -89,7 +103,7 @@ using (var scope = app.Services.CreateScope())
             new() { StudentId = students[3].Id, CourseId = courses[1].Id, Grade = 3.9m }
         };
         context.Enrollments.AddRange(enrollments);
-        context.SaveChanges();
+        await context.SaveChangesAsync();
     }
 }
 
