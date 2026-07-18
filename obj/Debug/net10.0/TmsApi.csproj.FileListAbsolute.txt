@@ -4,6 +4,7 @@ C:\Users\zersh\TmsApi\obj\Debug\net10.0\TmsApi.GeneratedMSBuildEditorConfig.edit
 C:\Users\zersh\TmsApi\obj\Debug\net10.0\TmsApi.AssemblyInfoInputs.cache
 C:\Users\zersh\TmsApi\obj\Debug\net10.0\TmsApi.AssemblyInfo.cs
 C:\Users\zersh\TmsApi\obj\Debug\net10.0\TmsApi.csproj.CoreCompileInputs.cache
+C:\Users\zersh\TmsApi\obj\Debug\net10.0\TmsApi.MvcApplicationPartsAssemblyInfo.cs
 C:\Users\zersh\TmsApi\obj\Debug\net10.0\TmsApi.MvcApplicationPartsAssemblyInfo.cache
 C:\Users\zersh\TmsApi\obj\Debug\net10.0\TmsApi.sourcelink.json
 C:\Users\zersh\TmsApi\bin\Debug\net10.0\BuildHost-net472\Microsoft.Build.Locator.dll
@@ -62,6 +63,7 @@ C:\Users\zersh\TmsApi\bin\Debug\net10.0\TmsApi.runtimeconfig.json
 C:\Users\zersh\TmsApi\bin\Debug\net10.0\TmsApi.dll
 C:\Users\zersh\TmsApi\bin\Debug\net10.0\TmsApi.pdb
 C:\Users\zersh\TmsApi\bin\Debug\net10.0\Humanizer.dll
+C:\Users\zersh\TmsApi\bin\Debug\net10.0\Microsoft.AspNetCore.OpenApi.dll
 C:\Users\zersh\TmsApi\bin\Debug\net10.0\Microsoft.Build.dll
 C:\Users\zersh\TmsApi\bin\Debug\net10.0\Microsoft.Build.Framework.dll
 C:\Users\zersh\TmsApi\bin\Debug\net10.0\Microsoft.Build.Tasks.Core.dll
@@ -78,10 +80,12 @@ C:\Users\zersh\TmsApi\bin\Debug\net10.0\Microsoft.EntityFrameworkCore.Design.dll
 C:\Users\zersh\TmsApi\bin\Debug\net10.0\Microsoft.EntityFrameworkCore.Relational.dll
 C:\Users\zersh\TmsApi\bin\Debug\net10.0\Microsoft.Extensions.DependencyModel.dll
 C:\Users\zersh\TmsApi\bin\Debug\net10.0\Microsoft.NET.StringTools.dll
+C:\Users\zersh\TmsApi\bin\Debug\net10.0\Microsoft.OpenApi.dll
 C:\Users\zersh\TmsApi\bin\Debug\net10.0\Mono.TextTemplating.dll
 C:\Users\zersh\TmsApi\bin\Debug\net10.0\Newtonsoft.Json.dll
 C:\Users\zersh\TmsApi\bin\Debug\net10.0\Npgsql.dll
 C:\Users\zersh\TmsApi\bin\Debug\net10.0\Npgsql.EntityFrameworkCore.PostgreSQL.dll
+C:\Users\zersh\TmsApi\bin\Debug\net10.0\Scalar.AspNetCore.dll
 C:\Users\zersh\TmsApi\bin\Debug\net10.0\System.CodeDom.dll
 C:\Users\zersh\TmsApi\bin\Debug\net10.0\System.Composition.AttributedModel.dll
 C:\Users\zersh\TmsApi\bin\Debug\net10.0\System.Composition.Convention.dll
