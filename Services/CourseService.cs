@@ -102,6 +102,26 @@ public class CourseService : ICourseService
         };
     }
 
+    public async Task<CourseDetailDto> GetCourseDetailAsync(int id, CancellationToken ct)
+    {
+        var course = await _context.Courses
+            .AsNoTracking()
+            .Include(c => c.Enrollments)
+            .FirstOrDefaultAsync(c => c.Id == id, ct);
+
+        if (course == null)
+            throw new KeyNotFoundException($"Course with ID {id} not found");
+
+        return new CourseDetailDto
+        {
+            Id = course.Id,
+            Code = course.Code,
+            Title = course.Title,
+            Capacity = course.Capacity,
+            EnrolledCount = course.Enrollments.Count
+        };
+    }
+
     public async Task<CourseResponse> CreateCourseAsync(CreateCourseRequest request, CancellationToken ct)
     {
         var course = new Course
