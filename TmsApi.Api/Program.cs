@@ -2,6 +2,8 @@ using Asp.Versioning;
 using FluentValidation;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Caching.Hybrid;
 using Scalar.AspNetCore;
 using TmsApi.Api.Filters;
 using TmsApi.Api.Middleware;
@@ -11,6 +13,10 @@ using TmsApi.Application.Interfaces;
 using TmsApi.Domain.Entities;
 using TmsApi.Infrastructure.Persistence;
 using TmsApi.Api.ExceptionHandlers;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
+using TmsApi.Api.RateLimiting;
+using TmsApi.Infrastructure.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -21,6 +27,19 @@ var builder = WebApplication.CreateBuilder(args);
 // Authentication & Authorization
 builder.Services.AddAuthentication();
 builder.Services.AddAuthorization();
+
+// Add HybridCache
+builder.Services.AddHybridCache(options =>
+{
+    options.DefaultEntryOptions = new HybridCacheEntryOptions
+    {
+        Expiration = TimeSpan.FromMinutes(10),
+        LocalCacheExpiration = TimeSpan.FromMinutes(2)
+    };
+});
+
+// Register Cached Course Service
+builder.Services.AddScoped<CachedCourseService>();
 
 // Controllers with Filters
 builder.Services.AddControllers(options =>
@@ -55,14 +74,11 @@ builder.Services.AddApiVersioning(options =>
 // 3. MEDIATR & CQRS
 // ================================================================
 
-// Register MediatR handlers from Application layer
 builder.Services.AddMediatR(cfg =>
     cfg.RegisterServicesFromAssembly(typeof(TmsApi.Infrastructure.Enrollments.Commands.EnrollStudentHandler).Assembly));
-// Register FluentValidation validators
+
 builder.Services.AddValidatorsFromAssembly(typeof(EnrollStudentValidator).Assembly);
 
-// Register Pipeline Behaviors (ORDER MATTERS!)
-// LoggingBehavior FIRST so it wraps ValidationBehavior
 builder.Services.AddTransient(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<,>));
 builder.Services.AddTransient(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
 
@@ -77,30 +93,108 @@ builder.Services.AddProblemDetails();
 // 5. DATABASE & SERVICES
 // ================================================================
 
-// Register Services
 builder.Services.AddScoped<ICourseService, CourseService>();
 
-// Connection String
 var connectionString = builder.Configuration.GetConnectionString("TmsDatabase") 
     ?? "Host=localhost;Port=5432;Database=TmsDb;Username=postgres;Password=admin123";
 
-// Register DbContext
 builder.Services.AddDbContext<TmsDbContext>(options =>
     options.UseNpgsql(connectionString)
         .LogTo(Console.WriteLine, LogLevel.Information)
         .EnableSensitiveDataLogging());
 
 // ================================================================
-// 6. BUILD THE APP
+// 6. RATE LIMITING
+// ================================================================
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+    {
+        var (partitionKey, tier) = ApiKeyResolver.Resolve(httpContext);
+
+        return tier switch
+        {
+            ApiKeyTier.Paid => RateLimitPartition.GetTokenBucketLimiter(
+                $"paid:{partitionKey}",
+                _ => new TokenBucketRateLimiterOptions
+                {
+                    TokenLimit = 200,
+                    TokensPerPeriod = 100,
+                    ReplenishmentPeriod = TimeSpan.FromSeconds(10),
+                    QueueLimit = 0,
+                    AutoReplenishment = true
+                }),
+
+            ApiKeyTier.Free => RateLimitPartition.GetTokenBucketLimiter(
+                $"free:{partitionKey}",
+                _ => new TokenBucketRateLimiterOptions
+                {
+                    TokenLimit = 30,
+                    TokensPerPeriod = 10,
+                    ReplenishmentPeriod = TimeSpan.FromSeconds(10),
+                    QueueLimit = 0,
+                    AutoReplenishment = true
+                }),
+
+            _ => RateLimitPartition.GetTokenBucketLimiter(
+                $"anon:{partitionKey}",
+                _ => new TokenBucketRateLimiterOptions
+                {
+                    TokenLimit = 10,
+                    TokensPerPeriod = 5,
+                    ReplenishmentPeriod = TimeSpan.FromSeconds(10),
+                    QueueLimit = 0,
+                    AutoReplenishment = true
+                })
+        };
+    });
+
+    options.AddConcurrencyLimiter("transcripts", opt =>
+    {
+        opt.PermitLimit = 5;
+        opt.QueueLimit = 20;
+        opt.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
+    });
+
+    options.AddTokenBucketLimiter("search", opt =>
+    {
+        opt.TokenLimit = 10;
+        opt.TokensPerPeriod = 5;
+        opt.ReplenishmentPeriod = TimeSpan.FromSeconds(10);
+        opt.QueueLimit = 2;
+    });
+
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, ct) =>
+    {
+        var retryAfter = "10";
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var ts))
+            retryAfter = ((int)ts.TotalSeconds).ToString();
+
+        context.HttpContext.Response.Headers.RetryAfter = retryAfter;
+        context.HttpContext.Response.ContentType = "application/problem+json";
+
+        await context.HttpContext.Response.WriteAsJsonAsync(new ProblemDetails
+        {
+            Title = "Rate limit exceeded",
+            Detail = $"Too many requests. Retry after {retryAfter} seconds.",
+            Status = StatusCodes.Status429TooManyRequests,
+            Type = "https://tms.local/errors/rate_limit_exceeded"
+        }, ct);
+    };
+});
+
+// ================================================================
+// 7. BUILD THE APP
 // ================================================================
 
 var app = builder.Build();
 
 // ================================================================
-// 7. MIDDLEWARE (ORDER MATTERS!)
+// 8. MIDDLEWARE
 // ================================================================
 
-// 7.1 - Correlation ID Middleware (First - wraps everything)
 app.Use(async (context, next) =>
 {
     var correlationId = Guid.NewGuid().ToString("N")[..8];
@@ -115,21 +209,15 @@ app.Use(async (context, next) =>
     Console.WriteLine($"Request finished: {context.Request.Method} {context.Request.Path} responded {context.Response.StatusCode} in {stopwatch.ElapsedMilliseconds}ms | CorrelationId: {correlationId}");
 });
 
-// 7.2 - V1 Deprecation Middleware (Sets deprecation headers for V1)
 app.UseMiddleware<V1DeprecationMiddleware>();
-
-// 7.3 - Exception Handler (Catches all exceptions)
 app.UseExceptionHandler();
-
-// 7.4 - Routing
 app.UseRouting();
-
-// 7.5 - Authentication & Authorization
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
 // ================================================================
-// 8. SCALAR / OPENAPI (Development only)
+// 9. SCALAR / OPENAPI
 // ================================================================
 
 if (app.Environment.IsDevelopment())
@@ -139,10 +227,9 @@ if (app.Environment.IsDevelopment())
 }
 
 // ================================================================
-// 9. ENDPOINTS
+// 10. ENDPOINTS
 // ================================================================
 
-// Protected endpoint (from M4)
 app.MapGet("/api/assessments/results", () => Results.Ok(new
 {
     courseCode = "CS-101",
@@ -150,11 +237,10 @@ app.MapGet("/api/assessments/results", () => Results.Ok(new
     letterGrade = "A"
 })).RequireAuthorization();
 
-// Map Controllers (V1, V2, etc.)
 app.MapControllers();
 
 // ================================================================
-// 10. SEED DATA (Development only)
+// 11. SEED DATA
 // ================================================================
 
 if (app.Environment.IsDevelopment())
@@ -165,7 +251,7 @@ if (app.Environment.IsDevelopment())
 }
 
 // ================================================================
-// 11. RUN THE APP
+// 12. RUN THE APP
 // ================================================================
 
 app.Run();

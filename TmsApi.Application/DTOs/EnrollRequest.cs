@@ -1,6 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 
-namespace TmsApi.DTOs
+namespace TmsApi.Application.DTOs
 {
     public class EnrollRequest
     {

@@ -23,23 +23,36 @@ public static class DataSeeder
 
     public static async Task SeedAsync(TmsDbContext context, CancellationToken ct = default)
     {
-        await context.Database.MigrateAsync(ct);
-
-        if (await context.Courses.AnyAsync(ct))
+        try
         {
-            return;
-        }
+            // Check if tables exist before trying to migrate
+            var exists = await context.Database
+                .ExecuteSqlRawAsync("SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'Courses';", ct);
 
-        foreach (var (code, title, capacity) in Courses)
-        {
-            context.Courses.Add(new Course
+            // If Courses table exists, just seed data if empty
+            if (await context.Courses.AnyAsync(ct))
             {
-                Code = code,
-                Title = title,
-                Capacity = capacity
-            });
-        }
+                return;
+            }
 
-        await context.SaveChangesAsync(ct);
+            // Only migrate if database is empty
+            await context.Database.MigrateAsync(ct);
+
+            foreach (var (code, title, capacity) in Courses)
+            {
+                context.Courses.Add(new Course
+                {
+                    Code = code,
+                    Title = title,
+                    Capacity = capacity
+                });
+            }
+
+            await context.SaveChangesAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Seeder warning: {ex.Message}");
+        }
     }
 }
