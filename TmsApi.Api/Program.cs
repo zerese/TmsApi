@@ -4,7 +4,9 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Hybrid;
+using Microsoft.AspNetCore.SignalR;
 using Scalar.AspNetCore;
+
 using TmsApi.Api.Filters;
 using TmsApi.Api.Middleware;
 using TmsApi.Application.Behaviors;
@@ -17,6 +19,14 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 using TmsApi.Api.RateLimiting;
 using TmsApi.Infrastructure.Services;
+using System.Threading.Channels;
+using TmsApi.Application.Transcripts;
+using TmsApi.Infrastructure.Transcripts;
+
+
+using TmsApi.Api.Hubs;
+
+using TmsApi.Api.Workers;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -52,6 +62,9 @@ builder.Services.AddProblemDetails();
 
 // OpenAPI for Scalar
 builder.Services.AddOpenApi();
+
+// Add SignalR
+builder.Services.AddSignalR();
 
 // ================================================================
 // 2. API VERSIONING
@@ -186,13 +199,30 @@ builder.Services.AddRateLimiter(options =>
 });
 
 // ================================================================
-// 7. BUILD THE APP
+// 7. TRANSCRIPT WORKER SERVICES
+// ================================================================
+
+// Register status store (singleton)
+builder.Services.AddSingleton<ITranscriptStatusStore, InMemoryTranscriptStatusStore>();
+
+// Register bounded channel for work queue
+builder.Services.AddSingleton(Channel.CreateBounded<TranscriptRequest>(
+    new BoundedChannelOptions(100)
+    {
+        FullMode = BoundedChannelFullMode.Wait
+    }));
+
+// Register background worker
+builder.Services.AddHostedService<TmsApi.Api.Workers.TranscriptWorker>();
+
+// ================================================================
+// 8. BUILD THE APP
 // ================================================================
 
 var app = builder.Build();
 
 // ================================================================
-// 8. MIDDLEWARE
+// 9. MIDDLEWARE
 // ================================================================
 
 app.Use(async (context, next) =>
@@ -217,7 +247,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 // ================================================================
-// 9. SCALAR / OPENAPI
+// 10. SCALAR / OPENAPI
 // ================================================================
 
 if (app.Environment.IsDevelopment())
@@ -227,7 +257,13 @@ if (app.Environment.IsDevelopment())
 }
 
 // ================================================================
-// 10. ENDPOINTS
+// 11. SIGNALR HUBS
+// ================================================================
+
+app.MapHub<TmsHub>("/hubs/tms");
+
+// ================================================================
+// 12. ENDPOINTS
 // ================================================================
 
 app.MapGet("/api/assessments/results", () => Results.Ok(new
@@ -240,7 +276,7 @@ app.MapGet("/api/assessments/results", () => Results.Ok(new
 app.MapControllers();
 
 // ================================================================
-// 11. SEED DATA
+// 13. SEED DATA
 // ================================================================
 
 if (app.Environment.IsDevelopment())
@@ -251,7 +287,7 @@ if (app.Environment.IsDevelopment())
 }
 
 // ================================================================
-// 12. RUN THE APP
+// 14. RUN THE APP
 // ================================================================
 
 app.Run();
