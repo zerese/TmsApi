@@ -13,6 +13,23 @@ public class CourseService : ICourseService
     {
         _context = context;
     }
+public async Task<CourseDto?> GetCourseByCodeAsync(string code, CancellationToken ct)
+{
+    var course = await _context.Courses
+        .AsNoTracking()
+        .Include(c => c.Enrollments)
+        .FirstOrDefaultAsync(c => c.Code == code, ct);
+
+    if (course == null)
+        return null;
+
+    return new CourseDto(
+        course.Id,
+        course.Code,
+        course.Title,
+        course.Capacity,
+        course.Enrollments.Count);
+}
 
     public async Task<PageResponse<CourseResponse>> GetCoursesAsync(
         PageRequest request,

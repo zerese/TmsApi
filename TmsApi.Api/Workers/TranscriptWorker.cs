@@ -12,7 +12,7 @@ namespace TmsApi.Api.Workers;
 
 public class TranscriptWorker(
     Channel<TranscriptRequest> channel,
-    IServiceScopeFactory scopeFactory,
+    // IServiceScopeFactory scopeFactory,  // ← Comment out if not used
     ITranscriptStatusStore statusStore,
     IHubContext<TmsHub, ITmsHubClient> hubContext,
     ILogger<TranscriptWorker> logger)

@@ -6,7 +6,6 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.AspNetCore.SignalR;
 using Scalar.AspNetCore;
-
 using TmsApi.Api.Filters;
 using TmsApi.Api.Middleware;
 using TmsApi.Application.Behaviors;
@@ -22,12 +21,19 @@ using TmsApi.Infrastructure.Services;
 using System.Threading.Channels;
 using TmsApi.Application.Transcripts;
 using TmsApi.Infrastructure.Transcripts;
-
-
 using TmsApi.Api.Hubs;
-
 using TmsApi.Api.Workers;
-
+using Polly;
+using Polly.CircuitBreaker;
+using Polly.Retry;
+using Polly.Timeout;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;  // ← ADD THIS
+using HealthChecks.NpgSql;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
+using TmsApi.Infrastructure.ExternalServices;
 var builder = WebApplication.CreateBuilder(args);
 
 // ================================================================
@@ -213,16 +219,119 @@ builder.Services.AddSingleton(Channel.CreateBounded<TranscriptRequest>(
     }));
 
 // Register background worker
-builder.Services.AddHostedService<TmsApi.Api.Workers.TranscriptWorker>();
+builder.Services.AddHostedService<TranscriptWorker>();
 
 // ================================================================
-// 8. BUILD THE APP
+// 8. POLLY RESILIENCE PIPELINE
+// ================================================================
+
+builder.Services.AddResiliencePipeline("certificate-api", pipeline =>
+{
+    pipeline
+        // Outer: per-request hard timeout - protects against hangs
+        .AddTimeout(TimeSpan.FromSeconds(5))
+        // Middle: circuit breaker - protects against sustained outage
+        .AddCircuitBreaker(new CircuitBreakerStrategyOptions
+        {
+            FailureRatio = 0.5,
+            MinimumThroughput = 10,
+            SamplingDuration = TimeSpan.FromSeconds(30),
+            BreakDuration = TimeSpan.FromSeconds(15),
+            ShouldHandle = new PredicateBuilder()
+                .Handle<HttpRequestException>()
+                .Handle<TimeoutRejectedException>(),
+            OnOpened = args =>
+            {
+                Console.WriteLine("Circuit OPENED - stopping requests to certificate service");
+                return ValueTask.CompletedTask;
+            },
+            OnClosed = args =>
+            {
+                Console.WriteLine("Circuit CLOSED - certificate service recovered");
+                return ValueTask.CompletedTask;
+            }
+        })
+        // Inner: retry with jitter - only for transient failures
+        .AddRetry(new RetryStrategyOptions
+        {
+            MaxRetryAttempts = 3,
+            Delay = TimeSpan.FromMilliseconds(500),
+            BackoffType = DelayBackoffType.Exponential,
+            UseJitter = true,
+            ShouldHandle = new PredicateBuilder()
+                .Handle<HttpRequestException>()
+                .Handle<TimeoutRejectedException>(),
+            OnRetry = args =>
+            {
+                Console.WriteLine(
+                    $"Retry #{args.AttemptNumber} after {args.RetryDelay.TotalMilliseconds:F0}ms ({args.Outcome.Exception?.GetType().Name})");
+                return ValueTask.CompletedTask;
+            }
+        });
+});
+
+// ================================================================
+// 9. CERTIFICATE SERVICE HTTP CLIENT
+// ================================================================
+
+builder.Services.AddHttpClient<ICertificateService, CertificateService>((sp, client) =>
+{
+    var baseUrl = sp.GetRequiredService<IConfiguration>().GetValue<string>("TmsApi:PublicBaseUrl")
+        ?? "https://localhost:5001";
+    client.BaseAddress = new Uri(baseUrl);
+});
+
+// ================================================================
+// HEALTH CHECKS
+// ================================================================
+
+var healthConnectionString = builder.Configuration.GetConnectionString("TmsDatabase")
+    ?? "Host=localhost;Port=5432;Database=TmsDb;Username=postgres;Password=admin123";
+
+builder.Services.AddHealthChecks()
+    .AddCheck("self", () => HealthCheckResult.Healthy("alive"), tags: ["live"])
+    .AddNpgSql(
+        connectionString: healthConnectionString,
+        name: "postgres",
+        tags: ["ready"]);
+// ================================================================
+// 11. OPEN TELEMETRY
+// ================================================================
+
+const string ServiceName = "tms-api";
+
+builder.Services.AddOpenTelemetry()
+    .ConfigureResource(r => r.AddService(serviceName: ServiceName, serviceVersion: "1.0.0"))
+    .WithTracing(t => t
+        .AddSource(ServiceName)
+        .AddAspNetCoreInstrumentation()
+        .AddHttpClientInstrumentation()
+        .AddOtlpExporter())
+    .WithMetrics(m => m
+        .AddMeter(ServiceName)
+        .AddAspNetCoreInstrumentation()
+        .AddHttpClientInstrumentation()
+        
+        .AddOtlpExporter());
+
+// ================================================================
+// 12. STRUCTURED LOGGING
+// ================================================================
+
+builder.Logging.AddJsonConsole(options =>
+{
+    options.IncludeScopes = true;
+    options.JsonWriterOptions = new() { Indented = false };
+});
+
+// ================================================================
+// 13. BUILD THE APP
 // ================================================================
 
 var app = builder.Build();
 
 // ================================================================
-// 9. MIDDLEWARE
+// 14. MIDDLEWARE
 // ================================================================
 
 app.Use(async (context, next) =>
@@ -247,7 +356,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 // ================================================================
-// 10. SCALAR / OPENAPI
+// 15. SCALAR / OPENAPI
 // ================================================================
 
 if (app.Environment.IsDevelopment())
@@ -257,13 +366,27 @@ if (app.Environment.IsDevelopment())
 }
 
 // ================================================================
-// 11. SIGNALR HUBS
+// 16. SIGNALR HUBS
 // ================================================================
 
 app.MapHub<TmsHub>("/hubs/tms");
 
 // ================================================================
-// 12. ENDPOINTS
+// 17. HEALTH CHECKS ENDPOINTS
+// ================================================================
+
+app.MapHealthChecks("/health/live", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("live")
+}).DisableRateLimiting();
+
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready")
+}).DisableRateLimiting();
+
+// ================================================================
+// 18. ENDPOINTS
 // ================================================================
 
 app.MapGet("/api/assessments/results", () => Results.Ok(new
@@ -276,7 +399,35 @@ app.MapGet("/api/assessments/results", () => Results.Ok(new
 app.MapControllers();
 
 // ================================================================
-// 13. SEED DATA
+// 19. LAB-ONLY FAKE CERTIFICATE SERVICE
+// ================================================================
+
+var attempts = 0;
+app.MapPost("/fake/certificates", async () =>
+{
+    var n = Interlocked.Increment(ref attempts);
+
+    if (n % 7 == 0)
+    {
+        // Hang - simulates a downstream that accepted the request and never responded
+        await Task.Delay(TimeSpan.FromSeconds(20));
+        return Results.Ok(new { Status = "issued", Attempt = n });
+    }
+    if (n % 3 != 0)
+    {
+        // Transient: 503 Service Unavailable
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    }
+    if (n % 11 == 0)
+    {
+        // Non-transient: 400 - Polly must NOT retry this
+        return Results.BadRequest(new { error = "validation_failed" });
+    }
+    return Results.Ok(new { Status = "issued", Attempt = n });
+}).WithTags("lab-fixtures");
+
+// ================================================================
+// 20. SEED DATA
 // ================================================================
 
 if (app.Environment.IsDevelopment())
@@ -287,7 +438,7 @@ if (app.Environment.IsDevelopment())
 }
 
 // ================================================================
-// 14. RUN THE APP
+// 21. RUN THE APP
 // ================================================================
 
 app.Run();

@@ -14,4 +14,5 @@ public interface ICourseService
     Task<bool> IsCourseFullAsync(int courseId, CancellationToken ct);
     Task<bool> IsStudentEnrolledAsync(int studentId, int courseId, CancellationToken ct);
     Task<Enrollment> EnrollStudentAsync(int studentId, int courseId, CancellationToken ct);
+    Task<CourseDto?> GetCourseByCodeAsync(string code, CancellationToken ct);
 }

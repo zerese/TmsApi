@@ -1,70 +1,76 @@
-using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using TmsApi.Infrastructure.Persistence;
+using TmsApi.Application.DTOs;
+using TmsApi.Application.Interfaces;
+using TmsApi.Application.Utilities;
 
 namespace TmsApi.Api.Controllers.V2;
 
 [ApiController]
-[Route("api/v{version:apiVersion}/courses")]
-[ApiVersion("2.0")]
+[Route("api/v2/courses")]
 public class CoursesController : ControllerBase
 {
-    private readonly TmsDbContext _context;
+    private readonly ICourseService _courseService;
 
-    public CoursesController(TmsDbContext context)
+    public CoursesController(ICourseService courseService)
     {
-        _context = context;
+        _courseService = courseService;
     }
 
     [HttpGet]
     public async Task<IActionResult> GetCourses(
+        [FromQuery] string? fields,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,
         CancellationToken ct = default)
     {
-        page = Math.Max(1, page);
-        pageSize = Math.Clamp(pageSize, 1, 50);
+        // Use PageRequest instead of separate parameters
+        var request = new PageRequest { Page = page, PageSize = pageSize };
+        var courses = await _courseService.GetCoursesAsync(request, ct);
 
-        var baseQuery = _context.Courses.AsNoTracking();
-        var totalCount = await baseQuery.CountAsync(ct);
+        var shaped = courses.Items.ShapeData(fields, CourseDtoFields.Allowed);
 
-        var rows = await baseQuery
-            .OrderBy(c => c.Title)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .Select(c => new
-            {
-                c.Id,
-                c.Code,
-                c.Title,
-                c.Capacity,
-                EnrollmentCount = c.Enrollments.Count
-            })
-            .ToListAsync(ct);
+        var links = new List<LinkDto>
+        {
+            new(Url.Action(nameof(GetCourses), new { page = courses.Page, fields })!, "self", "GET")
+        };
 
-        var totalPages = (int)Math.Ceiling(totalCount / (double)pageSize);
-        var hasNext = page < totalPages;
-        var hasPrevious = page > 1;
+        if (courses.HasNext)
+            links.Add(new(Url.Action(nameof(GetCourses), new { page = courses.Page + 1, fields })!, "next", "GET"));
+
+        if (courses.HasPrevious)
+            links.Add(new(Url.Action(nameof(GetCourses), new { page = courses.Page - 1, fields })!, "prev", "GET"));
 
         return Ok(new
         {
-            data = rows,
-            meta = new
+            Data = shaped,
+            Meta = new
             {
-                totalCount,
-                page,
-                pageSize,
-                totalPages,
-                hasNext,
-                hasPrevious
+                courses.TotalCount,
+                courses.Page,
+                courses.TotalPages,
+                courses.HasNext,
+                courses.HasPrevious
             },
-            links = new
+            Links = links
+        });
+    }
+
+    [HttpGet("{code}")]
+    public async Task<IActionResult> GetCourse(string code, CancellationToken ct)
+    {
+        var course = await _courseService.GetCourseByCodeAsync(code, ct);
+
+        if (course is null)
+            return NotFound();
+
+        return Ok(new
+        {
+            Data = course,
+            Links = new[]
             {
-                self = $"/api/v2/courses?page={page}&pageSize={pageSize}",
-                next = hasNext ? $"/api/v2/courses?page={page + 1}&pageSize={pageSize}" : (string?)null,
-                prev = hasPrevious ? $"/api/v2/courses?page={page - 1}&pageSize={pageSize}" : (string?)null,
-                enroll = "/api/v2/enrollments"
+                new LinkDto(Url.Action(nameof(GetCourse), new { code })!, "self", "GET"),
+                new LinkDto(Url.Action("Enroll", "Enrollments", new { courseCode = code })!,
+                    "enroll", "POST")
             }
         });
     }

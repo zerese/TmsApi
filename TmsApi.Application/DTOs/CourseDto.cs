@@ -1,21 +1,20 @@
 namespace TmsApi.Application.DTOs;
 
-public class CourseDto
+public record CourseDto(
+    int Id,
+    string Code,
+    string Title,
+    int MaxCapacity,
+    int EnrollmentCount);
+
+public static class CourseDtoFields
 {
-    public int Id { get; set; }
-    public string Title { get; set; } = string.Empty;
-    public string Code { get; set; } = string.Empty;
-    public int Capacity { get; set; }
-    public int EnrolledCount { get; set; }
-
-    public CourseDto() { }
-
-    public CourseDto(int id, string title, string code, int capacity, int enrolledCount)
+    public static readonly HashSet<string> Allowed = new(StringComparer.OrdinalIgnoreCase)
     {
-        Id = id;
-        Title = title;
-        Code = code;
-        Capacity = capacity;
-        EnrolledCount = enrolledCount;
-    }
+        nameof(CourseDto.Id),
+        nameof(CourseDto.Code),
+        nameof(CourseDto.Title),
+        nameof(CourseDto.MaxCapacity),
+        nameof(CourseDto.EnrollmentCount)
+    };
 }
